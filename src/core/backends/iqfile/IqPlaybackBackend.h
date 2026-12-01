@@ -40,6 +40,7 @@ public:
     void setSliceFilter(int sliceId, int lowHz, int highHz) override;
     void setSliceAgc(int sliceId, const QString& mode, int thresholdDb) override;
     void setPanCenter(const QString& panId, double hz, PanCenterIntent intent) override;
+    void setPanBandwidth(const QString& panId, double hz) override;
     void setKeying(bool key, const AetherSDR::TxCoordinator::Operation& operation,
                    const AetherSDR::TxCoordinator::Completion& completion = {}) override;
     void invokeExtension(const QString& ns, const QString& verb,
@@ -53,6 +54,9 @@ public:
 private:
     void stopPlayback();
     void onRecordedCentre(double centreHz);
+    void clampView();
+    void emitPanGeometry();
+    QByteArray viewBins(const std::vector<float>& bins) const;
     void pushReceiverSettings();
     void emitSliceState(bool full);
     double shiftHz() const;
@@ -65,6 +69,9 @@ private:
     double m_rateHz{0.0};
     double m_centreHz{0.0};
     double m_sliceHz{0.0};
+    double m_viewCentreHz{0.0};   // the pan's view: inside the recording, zoomable
+    double m_viewBwHz{0.0};
+    double m_viewRequestHz{0.0};  // asked-for centre; held until the next width change
     QString m_mode{QStringLiteral("USB")};
     int m_filterLowHz{100};
     int m_filterHighHz{2900};

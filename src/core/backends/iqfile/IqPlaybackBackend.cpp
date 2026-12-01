@@ -24,6 +24,8 @@ namespace {
 
 const QString kPanId = QStringLiteral("iq-0");
 constexpr int kSliceId = 0;
+constexpr double kMinViewHz = 1000.0;
+constexpr int kFftSize = 4096;   // ~12 Hz bins at 48 kHz, ~12 frames/s: zoom shows a 170 Hz pair apart
 
 const QStringList& modeList()
 {
@@ -193,8 +195,10 @@ RadioCapabilities IqPlaybackBackend::capabilities() const
     amplitude.clientPersistsDbmRange = false;
     c.panAmplitude = amplitude;
     c.panDisplayControl = PanDisplayControl{{PanDisplayField::Geometry, PanDisplayField::FrameRate},
-                                            {PanGeometryComponent::Center}, {}};
-    c.panSpanModel = PanSpanModel{true, true};
+                                            {PanGeometryComponent::Center, PanGeometryComponent::Bandwidth}, {}};
+    c.panSpanModel = PanSpanModel{false, false};
+    c.receivePanBandwidthControl = ReceivePanRangeControl{SliceFrequencyControl::Authority::Engine,
+        static_cast<int>(kMinViewHz), static_cast<int>(m_rateHz > 0.0 ? m_rateHz : 48000.0)};
     c.canCreateSlices = false;
     c.maxSlices = 1;
     c.maxPanadapters = 1;
@@ -239,8 +243,12 @@ void IqPlaybackBackend::connectRadio(const RadioConnectRequest& request)
     m_centreHz = probe.centreAt(startFrame);
     probe.close();
     m_sliceHz = m_centreHz;
+    m_viewCentreHz = m_centreHz;
+    m_viewRequestHz = m_centreHz;
+    m_viewBwHz = m_rateHz;
 
     hl2::Hl2RxDsp::Config config;
+    config.fftSize = kFftSize;
     config.inputSampleRateHz = static_cast<int>(m_rateHz);
     config.audioSampleRateHz = 24000;
     config.mode = wdspMode(m_mode);
@@ -259,7 +267,7 @@ void IqPlaybackBackend::connectRadio(const RadioConnectRequest& request)
     auto* dsp = new hl2::Hl2RxDsp(m_pump);
     m_pump->setDsp(dsp);
     connect(dsp, &hl2::Hl2RxDsp::spectrumReady, this, [this, session](const std::vector<float>& bins) {
-        if (m_connected && session == m_session) { emit spectrumFrameReady(0, floatBytes(bins)); }
+        if (m_connected && session == m_session) { emit spectrumFrameReady(0, viewBins(bins)); }
     });
     connect(dsp, &hl2::Hl2RxDsp::audioReady, this, [this, session](const std::vector<float>& pcm) {
         if (!m_connected || session != m_session) { return; }
@@ -274,8 +282,8 @@ void IqPlaybackBackend::connectRadio(const RadioConnectRequest& request)
 
     m_connected = true;
     emit connected();
-    emit panCenterBandwidthChanged(kPanId, m_centreHz / 1e6, m_rateHz / 1e6);
-    emit panBandwidthLimitsChanged(kPanId, m_rateHz / 1e6, m_rateHz / 1e6);
+    emitPanGeometry();
+    emit panBandwidthLimitsChanged(kPanId, kMinViewHz / 1e6, m_rateHz / 1e6);
     emitSliceState(true);
 
     QMetaObject::invokeMethod(m_pump, [pump = m_pump, config, self, session] {
@@ -317,8 +325,39 @@ void IqPlaybackBackend::onRecordedCentre(double centreHz)
     // A retune in the recording: the pan follows it and the slice keeps its frequency.
     if (!m_connected || centreHz <= 0.0 || centreHz == m_centreHz) { return; }
     m_centreHz = centreHz;
+    if (m_viewBwHz >= m_rateHz) { m_viewRequestHz = m_centreHz; }
+    clampView();
+    m_viewRequestHz = m_viewCentreHz;
     pushReceiverSettings();
-    emit panCenterBandwidthChanged(kPanId, m_centreHz / 1e6, m_rateHz / 1e6);
+    emitPanGeometry();
+}
+
+void IqPlaybackBackend::clampView()
+{
+    // A geometry request sets the centre before the width, so the asked-for centre
+    // is clamped again against the new width rather than lost to the old one.
+    m_viewBwHz = std::clamp(m_viewBwHz, kMinViewHz, m_rateHz);
+    const double lo = m_centreHz - m_rateHz / 2.0 + m_viewBwHz / 2.0;
+    const double hi = m_centreHz + m_rateHz / 2.0 - m_viewBwHz / 2.0;
+    m_viewCentreHz = std::clamp(m_viewRequestHz, lo, hi);
+}
+
+void IqPlaybackBackend::emitPanGeometry()
+{
+    emit panCenterBandwidthChanged(kPanId, m_viewCentreHz / 1e6, m_viewBwHz / 1e6);
+}
+
+QByteArray IqPlaybackBackend::viewBins(const std::vector<float>& bins) const
+{
+    // The bins span the recording (centre +/- rate/2, DC-centred, rising in frequency);
+    // the pan gets the bins inside its view.
+    const auto n = static_cast<qsizetype>(bins.size());
+    if (n == 0 || m_viewBwHz >= m_rateHz) { return floatBytes(bins); }
+    const double hzPerBin = m_rateHz / double(n);
+    const double first = (m_viewCentreHz - m_viewBwHz / 2.0) - (m_centreHz - m_rateHz / 2.0);
+    const auto k0 = std::clamp<qsizetype>(qsizetype(std::floor(first / hzPerBin)), 0, n - 1);
+    const auto k1 = std::clamp<qsizetype>(qsizetype(std::ceil((first + m_viewBwHz) / hzPerBin)), k0 + 1, n);
+    return QByteArray(reinterpret_cast<const char*>(bins.data() + k0), (k1 - k0) * qsizetype(sizeof(float)));
 }
 
 double IqPlaybackBackend::shiftHz() const
@@ -379,10 +418,15 @@ void IqPlaybackBackend::setSliceFrequency(int sliceId, double hz)
 
 bool IqPlaybackBackend::requestReceiveTune(int sliceId, double hz, ReceiveTuneView view)
 {
-    // The pan cannot move: every view request tunes the slice inside the recording.
-    Q_UNUSED(view);
     if (!m_connected || sliceId != kSliceId) { return false; }
     setSliceFrequency(sliceId, hz);
+    const bool outside = std::abs(hz - m_viewCentreHz) > m_viewBwHz / 2.0;
+    if (view == ReceiveTuneView::Center || (view == ReceiveTuneView::Reveal && outside)) {
+        m_viewRequestHz = hz;
+        clampView();
+        m_viewRequestHz = m_viewCentreHz;
+        emitPanGeometry();
+    }
     return true;
 }
 
@@ -415,12 +459,21 @@ void IqPlaybackBackend::setSliceAgc(int sliceId, const QString& mode, int thresh
 
 void IqPlaybackBackend::setPanCenter(const QString& panId, double hz, PanCenterIntent intent)
 {
-    Q_UNUSED(hz);
+    // The view moves only inside the recording; the answer is where it landed.
     Q_UNUSED(intent);
-    // The recording fixes the centre: answer with the recorded one.
-    if (m_connected && panId == kPanId) {
-        emit panCenterBandwidthChanged(kPanId, m_centreHz / 1e6, m_rateHz / 1e6);
-    }
+    if (!m_connected || panId != kPanId) { return; }
+    m_viewRequestHz = hz;
+    clampView();
+    emitPanGeometry();
+}
+
+void IqPlaybackBackend::setPanBandwidth(const QString& panId, double hz)
+{
+    if (!m_connected || panId != kPanId || hz <= 0.0) { return; }
+    m_viewBwHz = hz;
+    clampView();
+    m_viewRequestHz = m_viewCentreHz;
+    emitPanGeometry();
 }
 
 void IqPlaybackBackend::setKeying(bool key, const AetherSDR::TxCoordinator::Operation& operation,
