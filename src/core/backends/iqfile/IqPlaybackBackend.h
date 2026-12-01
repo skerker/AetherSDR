@@ -5,6 +5,7 @@
 #include <QString>
 
 class QThread;
+class QTimer;
 
 namespace AetherSDR::iqfile {
 
@@ -54,6 +55,7 @@ public:
 private:
     void stopPlayback();
     void onRecordedCentre(double centreHz);
+    void emitTransportStatus();
     void clampView();
     void emitPanGeometry();
     QByteArray viewBins(const std::vector<float>& bins) const;
@@ -65,6 +67,10 @@ private:
     quint64 m_session{0};
     QThread* m_thread{nullptr};
     IqPlaybackPump* m_pump{nullptr};
+    QTimer* m_statusTimer{nullptr};
+    QString m_file;
+    double m_durationS{0.0};
+    bool m_playing{false};
 
     double m_rateHz{0.0};
     double m_centreHz{0.0};

@@ -12,6 +12,7 @@
 
 #include "AetherialAudioStrip.h"
 #include "AppletPanel.h"
+#include "IqPlaybackApplet.h"
 #include "ConnectedStationsDialog.h"
 #include "ConnectionPanel.h"
 #include "ExperimentalRadioSupport.h"
@@ -789,6 +790,9 @@ void MainWindow::wireDiscovery()
         m_rtlDiscovery.start();
     }
     m_connPanel->addIqRecordingRadio();
+    if (m_appletPanel && m_appletPanel->iqPlaybackApplet()) {
+        m_appletPanel->iqPlaybackApplet()->setRadioModel(&m_radioModel);
+    }
     connect(&m_discovery, &RadioDiscovery::radioUpdated,
             m_connPanel, &ConnectionPanel::onRadioUpdated);
     connect(&m_discovery, &RadioDiscovery::radioUpdated,

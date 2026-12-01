@@ -35,6 +35,7 @@ class CrossNeedleMeterWidget;
 class TunerApplet;
 class AmpApplet;
 class DemoApplet;
+class IqPlaybackApplet;
 class AcomApplet;
 class SpeApplet;
 class VkampApplet;
@@ -120,6 +121,7 @@ public:
     TunerApplet*  tunerApplet()   { return m_tunerApplet; }
     AmpApplet*    ampApplet()     { return m_ampApplet; }
     DemoApplet*   demoApplet()    { return m_demoApplet; }
+    IqPlaybackApplet* iqPlaybackApplet() { return m_iqPlaybackApplet; }
     AcomApplet*   acomApplet()    { return m_acomApplet; }
     SpeApplet*    speApplet()     { return m_speApplet; }
     VkampApplet*  vkampApplet()   { return m_vkampApplet; }
@@ -241,6 +243,7 @@ public:
     // DEMO's availability edge — its "hardware" is the connected radio
     // being the simulator (#4968 red-team B1).
     void setDemoVisible(bool visible);
+    void setIqPlaybackVisible(bool visible);
 
     // Show/hide the PROF button and applet based on whether the connected radio
     // has an on-radio profile store (RadioCapabilities::hasProfiles).
@@ -443,6 +446,7 @@ private:
     TunerApplet* m_tunerApplet{nullptr};
     AmpApplet*   m_ampApplet{nullptr};
     DemoApplet*  m_demoApplet{nullptr};
+    IqPlaybackApplet* m_iqPlaybackApplet{nullptr};
     QPushButton* m_ampBtn{nullptr};
     AcomApplet*  m_acomApplet{nullptr};
     QPushButton* m_acomBtn{nullptr};

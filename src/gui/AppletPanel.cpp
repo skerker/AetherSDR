@@ -14,6 +14,7 @@
 #include "TunerApplet.h"
 #include "AmpApplet.h"
 #include "DemoApplet.h"
+#include "IqPlaybackApplet.h"
 #include "AcomApplet.h"
 #include "SpeApplet.h"
 #include "VkampApplet.h"
@@ -863,6 +864,16 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
         auto entry = makeEntry("DEMO", "Demo Noise", m_demoApplet, false,
                                m_drawer, m_drawerLayout);
         markHardwareConditional("DEMO");
+        m_appletOrder.append(entry);
+    }
+
+    // Recorded-IQ transport — shown only while an IQ recording is connected
+    // (MainWindow calls setIqPlaybackVisible on the "iqfile" extension). #4600.
+    m_iqPlaybackApplet = new IqPlaybackApplet;
+    {
+        auto entry = makeEntry("IQPLAY", "IQ Playback", m_iqPlaybackApplet, false,
+                               m_drawer, m_drawerLayout);
+        markHardwareConditional("IQPLAY");
         m_appletOrder.append(entry);
     }
 
@@ -2023,6 +2034,13 @@ void AppletPanel::setShackSwitchVisible(bool visible)
 {
     updateHardwareAvailability("SS", "Applet_SS", visible);
     applyBarLayout();
+}
+
+void AppletPanel::setIqPlaybackVisible(bool visible)
+{
+    updateHardwareAvailability("IQPLAY", "Applet_IQPLAY", visible);
+    applyBarLayout();
+    setAppletVisible(QStringLiteral("IQPLAY"), visible);
 }
 
 void AppletPanel::setDemoVisible(bool visible)

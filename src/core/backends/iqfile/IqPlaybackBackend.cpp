@@ -10,7 +10,10 @@
 #include <QTimer>
 #include <QtGlobal>
 
+#include <QFileInfo>
+
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <complex>
 #include <functional>
@@ -72,6 +75,26 @@ public:
 
     hl2::Hl2RxDsp* dsp() const { return m_dsp; }
     void setDsp(hl2::Hl2RxDsp* dsp) { m_dsp = dsp; }
+    int64_t positionFrames() const { return m_position.load(std::memory_order_relaxed); }
+
+    // Transport, on the playback thread. Pacing restarts from each resume or seek.
+    void pause() { if (m_timer) { m_timer->stop(); } }
+    void play()
+    {
+        if (!m_timer || m_timer->isActive()) { return; }
+        m_clock.restart();
+        m_sent = 0;
+        m_timer->start();
+    }
+    void seek(int64_t frame)
+    {
+        if (!m_reader.seek(std::clamp<int64_t>(frame, 0, m_reader.frameCount()))) { return; }
+        m_position.store(m_reader.position(), std::memory_order_relaxed);
+        m_nextCentre = nextCentreAfter(m_reader.position());
+        m_onCentre(m_reader.centreAt(m_reader.position()));
+        m_clock.restart();
+        m_sent = 0;
+    }
 
     bool start(const hl2::Hl2RxDsp::Config& config, QString* error)
     {
@@ -80,6 +103,7 @@ public:
             return false;
         }
         m_nextCentre = nextCentreAfter(m_startFrame);
+        m_position.store(m_startFrame, std::memory_order_relaxed);
         std::string why;
         if (!m_dsp->configure(config, &why)) {
             *error = QStringLiteral("receiver: %1").arg(QString::fromStdString(why));
@@ -129,6 +153,7 @@ private:
                 m_dsp->processIqBlock(m_block);
                 m_sent += static_cast<int64_t>(got);
                 want -= static_cast<int64_t>(got);
+                m_position.store(m_reader.position(), std::memory_order_relaxed);
             }
             if (m_nextCentre < ev.size() && m_reader.position() >= ev[m_nextCentre].frame) {
                 m_onCentre(ev[m_nextCentre].value);
@@ -141,6 +166,7 @@ private:
     int64_t m_startFrame{0};
     std::function<void(double)> m_onCentre;
     size_t m_nextCentre{0};
+    std::atomic<int64_t> m_position{0};
     IqRecordingReader m_reader;
     hl2::Hl2RxDsp* m_dsp{nullptr};
     QTimer* m_timer{nullptr};
@@ -220,6 +246,8 @@ RadioCapabilities IqPlaybackBackend::capabilities() const
     c.sampleRatesHz = {static_cast<int>(m_rateHz > 0.0 ? m_rateHz : 48000.0)};
     c.agcModes = {QStringLiteral("off"), QStringLiteral("slow"), QStringLiteral("med"), QStringLiteral("fast")};
     c.hasAgcThreshold = true;
+    c.extensions[familyName()] = QVariantMap{{QStringLiteral("transport"), true}};
+    c.extensionNamespaces = {familyName()};
     return c;
 }
 
@@ -239,6 +267,8 @@ void IqPlaybackBackend::connectRadio(const RadioConnectRequest& request)
         return;
     }
     m_rateHz = probe.sampleRateHz();
+    m_durationS = probe.durationSeconds();
+    m_file = QFileInfo(path).fileName();
     const int64_t startFrame = std::min<int64_t>(std::llround(startSeconds() * m_rateHz), probe.frameCount());
     m_centreHz = probe.centreAt(startFrame);
     probe.close();
@@ -281,10 +311,18 @@ void IqPlaybackBackend::connectRadio(const RadioConnectRequest& request)
     m_thread->start();
 
     m_connected = true;
+    m_playing = true;
     emit connected();
     emitPanGeometry();
     emit panBandwidthLimitsChanged(kPanId, kMinViewHz / 1e6, m_rateHz / 1e6);
     emitSliceState(true);
+
+    if (!m_statusTimer) {
+        m_statusTimer = new QTimer(this);
+        m_statusTimer->setInterval(500);
+        connect(m_statusTimer, &QTimer::timeout, this, [this] { emitTransportStatus(); });
+    }
+    m_statusTimer->start();
 
     QMetaObject::invokeMethod(m_pump, [pump = m_pump, config, self, session] {
         QString why;
@@ -299,6 +337,7 @@ void IqPlaybackBackend::connectRadio(const RadioConnectRequest& request)
 
 void IqPlaybackBackend::stopPlayback()
 {
+    if (m_statusTimer) { m_statusTimer->stop(); }
     if (!m_thread) { return; }
     QMetaObject::invokeMethod(m_pump, [pump = m_pump] { delete pump; }, Qt::BlockingQueuedConnection);
     m_pump = nullptr;
@@ -485,13 +524,48 @@ void IqPlaybackBackend::setKeying(bool key, const AetherSDR::TxCoordinator::Oper
     // Receive-only (canTransmit = false): the engine's TX guard refuses before this.
 }
 
+void IqPlaybackBackend::emitTransportStatus()
+{
+    if (!m_connected || !m_pump) { return; }
+    const double position = m_rateHz > 0.0 ? double(m_pump->positionFrames()) / m_rateHz : 0.0;
+    emit extensionStatus(familyName(), QStringLiteral("transport"),
+                         QVariantMap{{QStringLiteral("file"), m_file},
+                                     {QStringLiteral("positionS"), position},
+                                     {QStringLiteral("durationS"), m_durationS},
+                                     {QStringLiteral("playing"), m_playing}});
+}
+
 void IqPlaybackBackend::invokeExtension(const QString& ns, const QString& verb,
                                         quint64 requestId, const QVariant& arg)
 {
-    Q_UNUSED(ns);
-    Q_UNUSED(verb);
-    Q_UNUSED(arg);
-    emit extensionError(requestId, tr("IQ playback has no extensions"));
+    // Namespace "iqfile": transport.play / .pause / .seek <seconds> / .status;
+    // each answers with the transport status (pushed as extensionStatus).
+    if (ns != familyName() || !m_connected || !m_pump) {
+        emit extensionError(requestId, tr("No IQ recording is playing"));
+        return;
+    }
+    IqPlaybackPump* pump = m_pump;
+    if (verb == QLatin1String("transport.pause")) {
+        m_playing = false;
+        QMetaObject::invokeMethod(pump, [pump] { pump->pause(); }, Qt::QueuedConnection);
+    } else if (verb == QLatin1String("transport.play")) {
+        m_playing = true;
+        QMetaObject::invokeMethod(pump, [pump] { pump->play(); }, Qt::QueuedConnection);
+    } else if (verb == QLatin1String("transport.seek")) {
+        bool ok = false;
+        const double seconds = arg.toDouble(&ok);
+        if (!ok || seconds < 0.0) {
+            emit extensionError(requestId, tr("transport.seek needs a position in seconds"));
+            return;
+        }
+        const auto frame = static_cast<int64_t>(std::llround(seconds * m_rateHz));
+        QMetaObject::invokeMethod(pump, [pump, frame] { pump->seek(frame); }, Qt::BlockingQueuedConnection);
+    } else if (verb != QLatin1String("transport.status")) {
+        emit extensionError(requestId, tr("Unknown IQ playback verb: %1").arg(verb));
+        return;
+    }
+    emitTransportStatus();
+    if (requestId != 0) { emit extensionResult(requestId, QVariant::fromValue(true)); }
 }
 
 }  // namespace AetherSDR::iqfile
