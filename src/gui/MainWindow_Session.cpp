@@ -788,6 +788,7 @@ void MainWindow::wireDiscovery()
     if (RtlSdrDiscovery::isAvailable()) {
         m_rtlDiscovery.start();
     }
+    m_connPanel->addIqRecordingRadio();
     connect(&m_discovery, &RadioDiscovery::radioUpdated,
             m_connPanel, &ConnectionPanel::onRadioUpdated);
     connect(&m_discovery, &RadioDiscovery::radioUpdated,
