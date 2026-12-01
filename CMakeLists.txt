@@ -880,6 +880,7 @@ set(CORE_SOURCES
     src/core/backends/sim/SpectrumPatternGenerator.cpp  # demo mode — signal engine (RFC #4288 Phase 2)
     src/core/backends/sim/NoiseMixer.cpp                 # demo mode — audio engine (RFC #4288 Phase 2b)
     src/core/backends/iqfile/IqRecordingReader.cpp  # recorded IQ takes (.cf32 + .meta + .events) (#4600)
+    src/core/backends/iqfile/IqPlaybackBackend.cpp  # a take played as a receive-only radio (#4600)
     src/core/backends/OfflineHealthSource.cpp # family-neutral registry: health that survives disconnection
     src/core/backends/hl2/MetisProtocol.cpp  # aetherd HL2 Phase 1a (HPSDR Protocol 1)
     src/core/backends/hl2/MetisClient.cpp    # aetherd HL2 Phase 1a (UDP wire + RX ingest)
