@@ -880,6 +880,8 @@ set(CORE_SOURCES
     src/core/backends/sim/SpectrumPatternGenerator.cpp  # demo mode — signal engine (RFC #4288 Phase 2)
     src/core/backends/sim/NoiseMixer.cpp                 # demo mode — audio engine (RFC #4288 Phase 2b)
     src/core/backends/iqfile/IqRecordingReader.cpp  # recorded IQ takes (.cf32 + .meta + .events) (#4600)
+    src/core/backends/iqfile/IqRecordingWriter.cpp  # writes takes in the same layout (#4600)
+    src/core/backends/iqfile/IqRecorder.cpp         # records a DAX IQ channel on its own thread (#4600)
     src/core/backends/iqfile/IqPlaybackBackend.cpp  # a take played as a receive-only radio (#4600)
     src/core/backends/OfflineHealthSource.cpp # family-neutral registry: health that survives disconnection
     src/core/backends/hl2/MetisProtocol.cpp  # aetherd HL2 Phase 1a (HPSDR Protocol 1)
@@ -1574,6 +1576,7 @@ set(GUI_SOURCES
     src/gui/ClientGateApplet.cpp
     src/gui/DemoApplet.cpp                # demo mode — noise-scene control tile (RFC #4288)
     src/gui/IqPlaybackApplet.cpp          # recorded-IQ transport tile (#4600)
+    src/gui/IqRecorderApplet.cpp          # DAX IQ record / stop tile (#4600)
     src/gui/ClientGateCurveWidget.cpp
     src/gui/ClientGateEditor.cpp
     src/gui/StripGatePanel.cpp

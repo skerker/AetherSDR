@@ -1972,5 +1972,10 @@
   "note": "One radio's TxProcessing feature document (RFC #7524): the voice stages wanted from a host modulator, all off by default, own-row-only load. The document shape is family-neutral; its ranges are WDSP TXA's, which only the HL2 runs today.",
   "split": "Core (universal): the per-radio document, its schema version and the own-row-only load/save. HL2 extension: the WDSP TXA ranges and the 48 kHz DSP rate that bound the EQ and CFC frequencies.",
   "confidence": "medium"
+ },
+ "core/backends/iqfile/IqRecorder.h": {
+  "tag": "mixed(flex)",
+  "note": "IQ recorder (#4600): writing the take (.cf32/.meta/.events) is core; its source is a Flex DAX IQ channel (PanadapterStream::iqDataReady)",
+  "split": "Take writing, centre/TX events and disk checks = core-profile; the DAX IQ channel it records and the raw-packet feed = flex."
  }
 }

@@ -15,6 +15,7 @@
 #include "AmpApplet.h"
 #include "DemoApplet.h"
 #include "IqPlaybackApplet.h"
+#include "IqRecorderApplet.h"
 #include "AcomApplet.h"
 #include "SpeApplet.h"
 #include "VkampApplet.h"
@@ -874,6 +875,16 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
         auto entry = makeEntry("IQPLAY", "IQ Playback", m_iqPlaybackApplet, false,
                                m_drawer, m_drawerLayout);
         markHardwareConditional("IQPLAY");
+        m_appletOrder.append(entry);
+    }
+
+    // DAX IQ recorder — shown while connected to a radio that streams DAX IQ
+    // (MainWindow calls setIqRecorderVisible on hasDaxStreams). #4600.
+    m_iqRecorderApplet = new IqRecorderApplet;
+    {
+        auto entry = makeEntry("IQREC", "IQ Recorder", m_iqRecorderApplet, false,
+                               m_drawer, m_drawerLayout);
+        markHardwareConditional("IQREC");
         m_appletOrder.append(entry);
     }
 
@@ -2034,6 +2045,13 @@ void AppletPanel::setShackSwitchVisible(bool visible)
 {
     updateHardwareAvailability("SS", "Applet_SS", visible);
     applyBarLayout();
+}
+
+void AppletPanel::setIqRecorderVisible(bool visible)
+{
+    updateHardwareAvailability("IQREC", "Applet_IQREC", visible);
+    applyBarLayout();
+    setAppletVisible(QStringLiteral("IQREC"), visible);
 }
 
 void AppletPanel::setIqPlaybackVisible(bool visible)
